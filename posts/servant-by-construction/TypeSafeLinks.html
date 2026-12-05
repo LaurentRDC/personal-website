@@ -170,7 +170,7 @@
 <span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a><span class="co">-- we'll need these later on</span></span>
 <span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.List</span> (intersperse)</span>
-<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Proxy</span> (<span class="dt">Proxy</span>(..))</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Proxy</span> (<span class="dt">Proxy</span>(<span class="op">..</span>))</span>
 <span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Data.Time</span> (<span class="dt">Day</span>)</span>
 <span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">GHC.TypeLits</span> (<span class="dt">KnownSymbol</span>, symbolVal)</span></code></pre></div>
 <p>Here’s what we want to do: given the type associated with an endpoint, we want a string that represents a <a href="https://en.wikipedia.org/w/index.php?title=Uniform_Resource_Identifier&amp;oldid=1278623925">universal resource identifier</a> to this endpoint, in the form of a <em>link</em><a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a>.</p>
@@ -387,7 +387,7 @@ _ = safeLink (Proxy :: Proxy ("weather" :> "temperature" :> Capture "city" City 
                     </a>
                 </p>
                 <p class="is-small">
-                    Page generated on 2026-12-04. 
+                    Page generated on 2026-12-05. 
                     This website was created using free and open-source technologies. 
                     You can learn more about how this website is generated 
                     <a href="../../about-site.html">
