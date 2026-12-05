@@ -401,8 +401,8 @@ pandocCompilerWithMeta config = do
         Just _ ->
           defaultHakyllWriterOptions
             { writerExtensions = extensions
-            , writerHTMLMathMethod = MathML
-            , writerHighlightStyle = Just syntaxHighlightingStyle
+            , writerMathMethod = MathML
+            , writerHighlightMethod = Skylighting syntaxHighlightingStyle
             , writerTableOfContents = True
             , writerTOCDepth = read (fromMaybe "3" tocDepth) :: Int
             , writerTemplate = Just template
@@ -410,8 +410,8 @@ pandocCompilerWithMeta config = do
         Nothing ->
           defaultHakyllWriterOptions
             { writerExtensions = extensions
-            , writerHTMLMathMethod = MathML
-            , writerHighlightStyle = Just syntaxHighlightingStyle
+            , writerMathMethod = MathML
+            , writerHighlightMethod = Skylighting syntaxHighlightingStyle
             }
 
   return (metaCtx, writePandocWith writerOptions doc)
