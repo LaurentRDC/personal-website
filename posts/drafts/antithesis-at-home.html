@@ -235,7 +235,7 @@
 <span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>            <span class="co">-- other traces indicate exceptions or irrelevant states</span></span>
 <span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>            _ <span class="ot">-&gt;</span> <span class="dt">False</span></span>
 <span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>        )</span></code></pre></div>
-<p>where the <code>Property</code> type comes from <a href="https://hackage.haskell.org/package/QuickCheck"><code class="has-text-link">QuickCheck</code></a>, the legendary library that introduced the concept of property-based testing. Running <code>testRaces</code>. Running <code>testRaces</code> using <code>quickCheck</code> will explore various thread interleavings, which will no doubt reveal the problem with our STM-based program!</p>
+<p>where the <code>Property</code> type comes from <a href="https://hackage.haskell.org/package/QuickCheck"><code class="has-text-link">QuickCheck</code></a>, the legendary library that introduced the concept of property-based testing. Running <code>testRaces</code> using <code>quickCheck</code> will explore various thread interleavings, which will no doubt reveal the problem with our STM-based program!</p>
 <p>For your information: the correct program would have had:</p>
 <div class="sourceCode" id="cb7"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>decrement counter <span class="ot">=</span> atomically <span class="op">$</span> <span class="kw">do</span></span>
 <span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> readTVar counter</span>
