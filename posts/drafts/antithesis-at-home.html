@@ -11,7 +11,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta http-equiv="Permissions-Policy" content="interest-cohort=()">
         <title>
-            Draft: We have Antithesis at home - Laurent P. René de Cotret
+            Draft: We have Antithesis at home: ensuring correctness of distributed systems written in Haskell - Laurent P. René de Cotret
         </title>
         <link rel="icon" type="image/x-icon" href="../../images/atom-solid.png">
         <link rel="stylesheet" type="text/css" href="../../css/syntax.css">
@@ -67,14 +67,14 @@
             <div class="hero-body">
                 <div class="container has-text-centered">
                     <h1 class="title has-text-light">
-                        Draft: We have Antithesis at home
+                        Draft: We have Antithesis at home: ensuring correctness of distributed systems written in Haskell
                     </h1>
                     <h3>
                         
                         Posted on 2026-12-20. 
                         
                         
-                        
+                        Last updated on 2026-12-21.
                         
                     </h3>
                     <h3>
@@ -150,99 +150,93 @@
             <div class="container">
                 <div class="content">
                     <p>I love distributed systems. There’s something so fun about solving problems while also being constrained to their limitations. I can’t get enough of it!</p>
-<p>Unfortunately, writing distributed systems in Haskell is harder than it should be, and for a very specific reason: the ecosystem is lacking a little bit. A great example of this is the <a href="https://github.com/haskell-distributed/distributed-process">Cloud Haskell project</a>: the fundamental ideas behind it are interesting, what’s there works well, but some relatively basic things, like automated node discovery, are missing.</p>
-<p>At the beginning of 2026, I decided to tackle this issue head on, by giving the Haskell ecosystem its own implementation of the <a href="https://raft.github.io/">Raft consensus algorithm</a>. The goal was to leverage as much of Haskell’s power as possible to ensure a <em>flexible</em>, <em>correct</em>, and <em>performant</em> implementation. I had no doubt that flexibility and performance would be excellent, but ensuring the <em>correctness</em> of distributed systems is pure nightmare fuel.</p>
-<p>Well, in recent years, there’s been some strides in that regard. <a href="https://antithesis.com">Antithesis</a> is a company that offers something magical: deterministic simulation testing of arbitrary, black-box executables. You provide your containers, <em>unmodified</em>, and Antithesis’ software will explore its state space and inform you of <em>interesting states</em> it can find – usually bugs. In a way, Antithesis’ stack is the ultimate property-based testing setup. Antithesis’ technological roots come from pioneering deterministic simulation testing the distributed database <a href="https://www.foundationdb.org">FoundationDB</a>. So testing distributed systems is at least possible!</p>
-<p>Well, I don’t have access to Antithesis’ tech. But ensuring the correctness of our software is more important than ever. How far can I get in replicating its promises?</p>
-<p><a href="https://knowyourmeme.com/photos/1479663-we-have-food-at-home">The title of this post is inspired by this wonderful picture</a></p>
-<p>In this post, I’ll explain the technology that powers the testing behind <a href="https://github.com/LaurentRDC/distributed-consensus"><code class="has-text-link">raft-consensus</code></a>, a Haskell package for implementing distributed, fault-tolerant state machines based on the Raft algorithm. Prepare to see deterministic simulation testing, but also, linear temporal logic, linearizability-checking, and a little surprise at the end.</p>
+<p>At the beginning of 2026, I decided to give the Haskell ecosystem its own production-ready implementation of the <a href="https://raft.github.io/">Raft consensus algorithm</a>. The goal was to leverage as much of Haskell’s power as possible to ensure a <em>flexible</em>, <em>correct</em>, and <em>performant</em> implementation. I had no doubt that flexibility and performance would be excellent, but ensuring the <em>correctness</em> of distributed systems is pure nightmare fuel.</p>
+<p>In recent years, there have been some strides in that regard. <a href="https://antithesis.com">Antithesis</a> is a company that offers something magical: deterministic simulation testing of arbitrary, black-box executables. You provide your containers, <em>unmodified</em>, and Antithesis’ software will explore its state space and inform you of <em>interesting states</em> it can find – usually bugs. In a way, Antithesis’ stack is the ultimate property-based testing setup. Antithesis’ technological roots come from simulation testing for the distributed database <a href="https://www.foundationdb.org">FoundationDB</a>. Testing distributed systems may be <em>hard</em>, but it can be done.</p>
+<p>Well, I don’t have access to Antithesis’ tech. But ensuring the correctness of our software is more important than ever. How far can I get in replicating its promises? Farther than you would expect!</p>
+<p><a href="https://knowyourmeme.com/photos/1479663-we-have-food-at-home">The title of this post is inspired by this wonderful picture</a>.</p>
+<p>In this post, I’ll explain the technology and techniques that power the testing behind <a href="https://github.com/LaurentRDC/distributed-consensus"><code class="has-text-link">raft-consensus</code></a>, a Haskell package for implementing distributed, fault-tolerant state machines based on the Raft algorithm. Here are a few fun bugs that were uncovered along the way:</p>
+<ul>
+<li>Deterministically simulating the Haskell runtime system demonstrated <a href="https://github.com/LaurentRDC/distributed-consensus/commit/340508d964b44b2cb4be8c2906c276ecaae14131">a race condition that running for days didn’t surface</a>;</li>
+<li>Monitors written using linear temporal logic <a href="https://github.com/LaurentRDC/distributed-consensus/commit/7a16f620963a151b213a056d08c05a12286f5012">revealed that I forgot to durably persist cluster votes</a>, leading to double-votes;</li>
+<li>Simulations showed the <a href="https://github.com/LaurentRDC/distributed-consensus/commit/3e428252d233f291797fcccc723c9bb5916fc111">log-catchup backoff strategy was unnecessarily inefficient</a>, leading to some rare cases of extremely slow crash recovery;</li>
+<li>Injecting network partitions showed that, <a href="https://github.com/LaurentRDC/distributed-consensus/commit/50cc064e8e7c2da286bb403f8d93e0772acef294">leaders never stepped down</a>, leading to rare cases of multiple cluster leaders;</li>
+<li>Testing with Jepsen and LazyFS showed that <a href="https://github.com/LaurentRDC/distributed-consensus/commit/5640a083b967e5ca69d6e7bf9c54f1f152e0468f">log entries received <em>while</em> snapshotting could be lost in the case of a crash</a>;</li>
+</ul>
 <hr />
-<p>Let’s start with the very basics: the Raft consensus algorithm describes how multiple servers in a cluster can coordinate to act as one big, strongly-consistent state machine to clients. At it’s very core, a Raft server takes a <em>pure</em> function like this:</p>
+<p>The Raft consensus algorithm describes how multiple servers in a cluster can coordinate to act as one big, strongly-consistent state machine to clients. At its very core, a Raft server takes a <em>pure</em> function like this:</p>
 <div class="sourceCode" id="cb1"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ot">myStateMachine ::</span> input <span class="ot">-&gt;</span> state <span class="ot">-&gt;</span> (state, output)</span></code></pre></div>
-<p>and distributes it over multiple nodes of a cluster. The process by which this replication is done loosely looks like this:</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>main <span class="ot">=</span> forever <span class="op">$</span> <span class="kw">do</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Client-driven interaction</span></span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    request <span class="ot">&lt;-</span> awaitClientRequest</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Coordinate with peers in the cluster to ensure the request is known</span></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- by all peers</span></span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    forConcurrently peers (<span class="op">\</span>peer <span class="ot">-&gt;</span> coordinateWithPeer peer request)</span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Persist the request into a log, from which the state could be derived in case</span></span>
-<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- of a failure (e.g. power loss)</span></span>
-<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    writeDown request</span>
-<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Request then gets applied to the state machine</span></span>
-<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    output <span class="ot">&lt;-</span> applyToStateMachine request</span>
-<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Respond to the client with the result of the state machine output</span></span>
-<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    respondTo request<span class="op">.</span>client output</span></code></pre></div>
-<p>I’m hiding all of the gnarly details of what’s going on, to tell you that a Raft server needs:</p>
+<p>and distributes it over multiple nodes of a cluster. To do this, cluster nodes elect a leader, which is responsible for processing client requests. Leaders that become unresponsive (e.g. due to a crash) are deposed and the cluster can pick back up where the previous leader left off, giving Raft clusters fault-tolerance.</p>
+<p>The Raft paper is surprisingly readable, so check it out for the details. What we need to know in this blog post is that a Raft server implementation needs:</p>
 <ul>
 <li>networking, to communicate with peers and with clients;</li>
 <li>concurrency, to increase coordination throughput;</li>
 <li>persistence, to make the state durable and ensure fault-tolerance.</li>
 </ul>
-<p>Oof, that’s a lot of IO. The fine folks at Antithesis made the galaxy-brain move of building a <a href="https://antithesis.com/blog/deterministic_hypervisor/">hypervisor</a> to make all of this IO deterministic, but I ain’t got time for that, so I’ll take a shortcut. We’ll use Haskell to control side-effects at the type-level.</p>
+<p>Oof, that’s a lot of IO. The fine folks at Antithesis made the galaxy-brain move of building a <a href="https://antithesis.com/blog/deterministic_hypervisor/">hypervisor</a> to make all of this IO deterministic, but I ain’t got time for that. We’ll use Haskell to control side-effects at the type-level.</p>
 <h3 class="title is-3" id="deterministic-simulation-of-the-haskell-runtime-system">Deterministic simulation of the Haskell runtime system</h3>
-<p>In Haskell’s type system, we can switch away from explicit <code>IO</code>, and instead use a type parameter <code>m</code>, such that we can run the Raft algorithm both in production (using <code>m ~ IO</code>), but also in a pure, deterministic simulation. What would <code>m</code> be in this case? <a href="https://github.com/IntersectMBO/io-sim"><code>io-sim</code> to the rescue!</a></p>
+<p>At its heart, deterministic simulation testing is about controlling all sources of randomness during testing, including clocks and other IO like networks, but also system-specific things like thread scheduling. Controlling this randomness necessitates the <em>simulation</em> of the platform on which your program runs. The key here is that it’s possible to re-play a program execution because the all of the simulation’s randomness can be traced back to a seed value.</p>
+<p>Haskell’s type system and purity makes controlling randomness easier than elsewhere. We can switch away from explicit <code>IO</code>, and instead use a type parameter <code>m</code>, such that we can run the Raft algorithm both in production (using <code>m ~ IO</code>), but also in a pure, deterministic simulation. What would <code>m</code> be in this case? <a href="https://github.com/IntersectMBO/io-sim"><code>io-sim</code> to the rescue!</a></p>
 <p><code>io-sim</code>, and its sibling package, <a href="https://hackage.haskell.org/package/io-classes-1.10.1.0"><code class="has-text-link">io-classes</code></a>, are libraries which abstract over IO actions to provide support for both <code>IO</code>, and for <code>IOSim</code>, an environment that deterministically simulates a Haskell runtime system in pure, side-effect-free code. Consider a server handler that increments some internal counter via software transactional memory:</p>
-<div class="sourceCode" id="cb3"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.STM</span> <span class="co">-- from `stm`</span></span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="ot">handler ::</span> <span class="dt">TVar</span> <span class="dt">Int</span> <span class="ot">-&gt;</span> <span class="dt">IO</span> ()</span>
-<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>handler counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb2"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.STM</span> <span class="co">-- from `stm`</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="ot">handler ::</span> <span class="dt">TVar</span> <span class="dt">Int</span> <span class="ot">-&gt;</span> <span class="dt">IO</span> ()</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>handler counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span></code></pre></div>
 <p>we write our code abstracting the details of the <code>IO</code> effect, to <em>anything that can run software transactions</em>:</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadSTM</span> <span class="co">-- from `io-classes`</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="ot">handler ::</span> <span class="dt">MonadSTM</span> m <span class="ot">=&gt;</span> <span class="dt">TVar</span> m <span class="dt">Int</span> <span class="ot">-&gt;</span> m ()</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>handler counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span></code></pre></div>
+<div class="sourceCode" id="cb3"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadSTM</span> <span class="co">-- from `io-classes`</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="ot">handler ::</span> <span class="dt">MonadSTM</span> m <span class="ot">=&gt;</span> <span class="dt">TVar</span> m <span class="dt">Int</span> <span class="ot">-&gt;</span> m ()</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>handler counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span></code></pre></div>
 <p>where <code>m</code> <em>could</em> be <code>IO</code>. In that case, both versions of <code>handler</code> compile to the same thing. But you can also use <code>m ~ IOSim</code> in combination with <code>runSim</code> to have a simulation with no real IO:</p>
-<div class="sourceCode" id="cb5"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Monad.IOSim</span> <span class="co">-- from `io-sim`</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadAsync</span></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadSTM</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>increment,<span class="ot"> decrement ::</span> <span class="dt">MonadSTM</span> m <span class="ot">=&gt;</span> <span class="dt">TVar</span> m <span class="dt">Int</span> <span class="ot">-&gt;</span> m ()</span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>increment counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>decrement counter <span class="ot">=</span> atomically <span class="op">$</span> <span class="kw">do</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> readTVar counter</span>
-<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- never decrement to a negative number</span></span>
-<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>    when (v <span class="op">&gt;</span> <span class="dv">0</span>) <span class="op">$</span></span>
-<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>        writeTVar counter (v <span class="op">-</span> <span class="dv">1</span>)</span>
-<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a><span class="ot">simulation ::</span> <span class="dt">IOSim</span> s <span class="dt">Int</span></span>
-<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>simulation <span class="ot">=</span> <span class="kw">do</span></span>
-<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>    counter <span class="ot">&lt;-</span> newTVarIO <span class="dv">0</span></span>
-<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Increment and decrement in parallel.</span></span>
-<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    concurrently</span>
-<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a>        (replicateM <span class="dv">5</span> (increment counter))</span>
-<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a>        (replicateM <span class="dv">5</span> (decrement counter))</span>
-<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>    atomically (readTVar counter)</span>
-<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a><span class="ot">test ::</span> <span class="dt">Bool</span></span>
-<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>test <span class="ot">=</span> <span class="kw">let</span> result <span class="ot">=</span> runSimOrThrow simulation</span>
-<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>        <span class="kw">in</span> result <span class="op">==</span> <span class="dv">0</span></span></code></pre></div>
+<div class="sourceCode" id="cb4"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Monad.IOSim</span> <span class="co">-- from `io-sim`</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadAsync</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadSTM</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>increment,<span class="ot"> decrement ::</span> <span class="dt">MonadSTM</span> m <span class="ot">=&gt;</span> <span class="dt">TVar</span> m <span class="dt">Int</span> <span class="ot">-&gt;</span> m ()</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>increment counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>decrement counter <span class="ot">=</span> atomically <span class="op">$</span> <span class="kw">do</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> readTVar counter</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- never decrement to a negative number</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>    when (v <span class="op">&gt;</span> <span class="dv">0</span>) <span class="op">$</span></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>        writeTVar counter (v <span class="op">-</span> <span class="dv">1</span>)</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a><span class="ot">simulation ::</span> <span class="dt">IOSim</span> s <span class="dt">Int</span></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>simulation <span class="ot">=</span> <span class="kw">do</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    counter <span class="ot">&lt;-</span> newTVarIO <span class="dv">0</span></span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- Increment and decrement in parallel.</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    concurrently</span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>        (replicateM_ <span class="dv">5</span> (increment counter))</span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>        (replicateM_ <span class="dv">5</span> (decrement counter))</span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-22"><a href="#cb4-22" aria-hidden="true" tabindex="-1"></a>    atomically (readTVar counter)</span>
+<span id="cb4-23"><a href="#cb4-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-24"><a href="#cb4-24" aria-hidden="true" tabindex="-1"></a><span class="ot">test ::</span> <span class="dt">Bool</span></span>
+<span id="cb4-25"><a href="#cb4-25" aria-hidden="true" tabindex="-1"></a>test <span class="ot">=</span> <span class="kw">let</span> result <span class="ot">=</span> runSimOrThrow simulation</span>
+<span id="cb4-26"><a href="#cb4-26" aria-hidden="true" tabindex="-1"></a>        <span class="kw">in</span> result <span class="op">==</span> <span class="dv">0</span></span></code></pre></div>
 <p>Here, you might expect that since we increment 5 times, and decrement 5 times, regardless of concurrency, we should have <code>result</code> be 0. But, we made a crucial mistake! Depending on the interleavings of <code>increment</code> and <code>decrement</code>, we might decrement 5 times from the beginning where <code>counter</code> is 0, and then <code>increment</code> gets scheduled 5 times, such that the simulation returns <code>5</code>. Oops!</p>
 <p>To catch this issue, we need to vary the scheduling of threads, to explore <em>race conditions</em>. This can be done using <code>io-sim</code>’s <code>exploreSimTrace</code>:</p>
-<div class="sourceCode" id="cb6"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="ot">testRaces ::</span> <span class="dt">Property</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>testRaces <span class="ot">=</span></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    exploreSimTrace</span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>        <span class="fu">id</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        (exploreRaces <span class="op">&gt;&gt;</span> simulation)</span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>        (<span class="op">\</span>_ trace <span class="ot">-&gt;</span> <span class="kw">case</span> trace <span class="kw">of</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>            <span class="dt">Nil</span> (<span class="dt">MainReturn</span> result) <span class="ot">-&gt;</span> result <span class="op">==</span> <span class="dv">0</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>            <span class="co">-- other traces indicate exceptions or irrelevant states</span></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>            _ <span class="ot">-&gt;</span> <span class="dt">False</span></span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>        )</span></code></pre></div>
-<p>where the <code>Property</code> type comes from <a href="https://hackage.haskell.org/package/QuickCheck"><code class="has-text-link">QuickCheck</code></a>, the legendary library that introduced the concept of property-based testing. Running <code>testRaces</code> using <code>quickCheck</code> will explore various thread interleavings, which will no doubt reveal the problem with our STM-based program!</p>
-<p>For your information: the correct program would have had:</p>
-<div class="sourceCode" id="cb7"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>decrement counter <span class="ot">=</span> atomically <span class="op">$</span> <span class="kw">do</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> readTVar counter</span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    check (v <span class="op">&gt;</span> <span class="dv">0</span>) <span class="co">-- new: retry until v &gt; 0</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    writeTVar counter (v <span class="op">-</span> <span class="dv">1</span>)</span></code></pre></div>
-<p>I’ve thrown a lot at you so far. I’m sorry if this is too much – the details aren’t interesting to everyone. The gist is that it’s possible to simulate the Haskell runtime system with <code>io-sim</code> to catch concurrency bugs, at the cost of rewriting your software using <code>io-classes</code>. To implement a tricky algorithm like Raft, I’m happy to pay that price, though!</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="ot">testRaces ::</span> <span class="dt">Property</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>testRaces <span class="ot">=</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    exploreSimTrace</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>        <span class="fu">id</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>        (exploreRaces <span class="op">&gt;&gt;</span> simulation)</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>        (<span class="op">\</span>_ trace <span class="ot">-&gt;</span> <span class="kw">case</span> trace <span class="kw">of</span></span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>            <span class="dt">Nil</span> (<span class="dt">MainReturn</span> result) <span class="ot">-&gt;</span> result <span class="op">==</span> <span class="dv">0</span></span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>            <span class="op">...</span> <span class="co">-- left as exercise</span></span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>        )</span></code></pre></div>
+<p>where the <code>Property</code> type comes from <a href="https://hackage.haskell.org/package/QuickCheck"><code class="has-text-link">QuickCheck</code></a>, the legendary library that introduced the concept of property-based testing. Running <code>testRaces</code> using <code>quickCheck</code> will explore thread interleavings, which will no doubt reveal the problem with our STM-based program!<a href="#fn1" class="footnote-ref" id="fnref1" role="doc-noteref"><sup>1</sup></a></p>
+<p><code>exploreSimTrace</code> is even cooler than it appears: it uses <a href="https://hackage-content.haskell.org/package/io-sim-1.9.1.0/docs/Control-Monad-IOSim.html#g:4">partial-order reduction</a> to <em>systematically</em> and <em>efficiently</em> explore our program’s state space.</p>
+<p>It’s important to talk about why <strong>determinism</strong> is important here. Catching bugs in the execution of an implementation of Raft is the goal, but if the bug is intermittent, it may be hard, or even impossible, to determine exactly what’s going wrong. Deterministic simulations allow to replay failures, and, in the worst cases of a hard-to-understand bug, to introduce additional tracing and debugging information. With <code>io-sim</code>, replaying a bug is trivial:</p>
+<pre><code>$ cabal test raft-consensus
+Test suite raft-consensus-test: RUNNING...
+  Raft
+    Property tests
+      Cluster properties: FAIL
+        ...
+        Use --quickcheck-replay=&lt;some-seed&gt; to reproduce.
+        ...</code></pre>
+<p>Then, it’s just a matter of running <code>$ cabal test --raft-consensus --test-options="--quickcheck-replay=&lt;some-seed&gt;"</code> to replay the failure. There’s also an option to dump all debugging information using <code>--print-trace</code>.</p>
+<p>I’ve thrown a lot at you so far. The gist is that it’s possible to simulate the Haskell runtime system with <code>io-sim</code> to catch concurrency bugs, at the cost of rewriting your software using <code>io-classes</code>. To implement a tricky algorithm like Raft, I’m happy to pay that price, though!</p>
 <h3 class="title is-3" id="testing-infrastructure">Testing infrastructure</h3>
 <p>Without going into the implementation details, we have a function for a Raft server which morally looks like</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>runRaftServer</span>
@@ -250,24 +244,23 @@
 <span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="ot">=&gt;</span> <span class="dt">Config</span>          <span class="co">-- ^ Runtime configuration</span></span>
 <span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="ot">-&gt;</span> <span class="dt">Implementation</span>  <span class="co">-- ^ Details of how networking and persistence are implemented</span></span>
 <span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    <span class="ot">-&gt;</span> m ()</span></code></pre></div>
-<p>Here, the <code>m</code> type parameter is an abstract Monad, and the typeclass constraints require that this <code>m</code> have access to <code>async</code> capabilities, <code>stm</code> capabilities, etc. It could be <code>IO</code> in production, but for testing, <code>m</code> will be <code>forall s. IOSim s</code>, as per the previous section. The question is: how can we test this?</p>
+<p>Here, the <code>m</code> type parameter is an abstract Monad, and the typeclass constraints require that this <code>m</code> have access to <code>async</code> capabilities, <code>stm</code> capabilities, etc. In production, it’ll be <code>IO</code> – or something based on <code>IO</code>, like <a href="https://hackage-content.haskell.org/package/distributed-process-0.7.10/docs/Control-Distributed-Process.html#t:Process"><code class="has-text-link">Process</code></a> –, but for testing, <code>m</code> will be <code>forall s. IOSim s</code>, as per the previous section. The question is: how can we test this?</p>
 <p>The short answer is a hierarchy of threads for each server and client, as well as a simulated networking fabric, such that we can inject faults into the simulation (e.g. crashes and network partitions).</p>
 <p>The longer answer is that we want a few things:</p>
 <ul>
 <li>Generate initial conditions using QuickCheck’s <code>Gen</code> facilities;</li>
-<li>Set up a infrastructure such as a network fabric;</li>
+<li>Set up an infrastructure such as a network fabric;</li>
 <li>Spawn clients and servers in separate threads;</li>
 <li>Let simulated clients drive the test by generating requests and tracing them;</li>
 <li>As the servers are responding to requests and coordinating, inject faults on a deterministic, pseudo-random schedule;</li>
 </ul>
 <p>In particular, the key insight is that since <code>exploreSimTrace</code> is deterministic, we want to generate random configurations outside of it (in QuickCheck’s <code>Gen</code> monad), and run the test infrastructure <strong>inside the simulation</strong>. This makes everything deterministic, although the initial conditions are randomized by QuickCheck.</p>
-<p>Most of the details aren’t particularly interesting. <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Test/Distributed/Consensus/Raft.hs">You can read the implementation here</a>, although some things will only make sense once you have read through this entire post. I’ll make one observation here, which is that the simulation is only as good as the faults being injected, so let’s talk about faults.</p>
-<p>The <code>raft-consensus</code> test suite uses the <a href="https://hackage.haskell.org/package/random"><code class="has-text-link">random</code></a> package’s pseudo-random pure number generators to determine when a fault should kick in. Given a probability that a fault should happen (e.g. 1%), the <a href="https://en.wikipedia.org/wiki/Geometric_distribution">geometric distribution</a> is used to determine how much time should the fault injector process wait before injecting the fault.</p>
-<p>The most interesting fault that I’ve simulated is <em>network partitioning</em>. The Raft algorithm should gracefully handle the case where a network splits, in which case cluster nodes may not be able to contact some of their peers. In <code>raft-consensus</code>, this is done by generating a <a href="https://github.com/LaurentRDC/distributed-consensus/blob/master/raft-consensus/tests/Test/Distributed/Consensus/Raft.hs#L1025-L1050">random graph</a> to describe which nodes can talk to which peers; messages that don’t follow these constraints are simply dropped.</p>
+<p><a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Test/Distributed/Consensus/Raft.hs">You can read the implementation here</a>, although some things will only make sense once you have read through this entire post. I’ll make one observation here, which is that the simulation is only as good as the faults being injected, so let’s talk about faults.</p>
+<p>The <code>raft-consensus</code> test suite uses the <a href="https://hackage.haskell.org/package/random"><code class="has-text-link">random</code></a> package’s pseudo-random pure number generators to determine when a fault should kick in. The most interesting fault that I’ve simulated is <em>network partitioning</em>. The Raft algorithm should gracefully handle the case where a network splits, in which case cluster nodes may not be able to contact some of their peers. In <code>raft-consensus</code>, this is done by generating a <a href="https://github.com/LaurentRDC/distributed-consensus/blob/master/raft-consensus/tests/Test/Distributed/Consensus/Raft.hs#L1025-L1050">random graph</a> to describe which nodes can talk to which peers; messages that don’t follow these constraints are simply dropped.</p>
 <p>Some faults are harder to simulate, such as zeroing the disk cache in the event of a power-loss-like event, which would surface issues with persisting information to disk. The last section of this blog post will touch on this!</p>
 <h3 class="title is-3" id="observing-interesting-states-with-tracing">Observing interesting states with tracing</h3>
-<p>With our testing infrastructure, we can simulate a Raft cluster and clients actions. So, how do we know it works? If we can explore all of the system’s states, how can we tell if there are bad states out there?</p>
-<p>There’s two components to this. The first is tracking information about where we are in the state-space while the Raft cluster is executing. The second is being able to express what makes a state “interesting”.</p>
+<p>With our testing infrastructure, we can simulate a Raft cluster and clients actions. So, how do we know it works? If we can explore the system’s states, how can we tell what a bad state looks like?</p>
+<p>There are two components to this. The first is tracking information about where we are in the state-space while the Raft cluster is executing. The second is being able to express what makes a state “interesting”.</p>
 <p>On tracking information, this is relatively straightforward. We first define a datatype that contains all interesting observations from our system:</p>
 <div class="sourceCode" id="cb9"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> <span class="dt">TraceContext</span> <span class="ot">=</span> <span class="op">...</span> <span class="co">-- metadata</span></span>
 <span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -277,7 +270,7 @@
 <span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="op">|</span> <span class="op">...</span></span>
 <span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">|</span> <span class="dt">LogEntryApplied</span> <span class="dt">TraceContext</span> <span class="op">...</span></span></code></pre></div>
 <p><a href="https://github.com/LaurentRDC/distributed-consensus/blob/77ce7a94380ca6b341d1a556cca11468c31bf66e/raft-consensus/src/Distributed/Consensus/Raft/Implementation.hs#L383">The real implementation shows many more interesting observations</a>, but you get the gist. Then, at various places in the algorithm execution, we can use <code>io-sim</code>’s <a href="https://hackage-content.haskell.org/package/io-sim-1.9.1.0/docs/Control-Monad-IOSim.html#v:traceM"><code class="has-text-link">traceM</code></a> to, well, trace the execution of our program. Then, we can update our simulation test with a check that the trace <em>makes sense</em>, which we’ll discuss a bit further:</p>
-<div class="sourceCode" id="cb10"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">QuickCheck</span> (conjoin)</span>
+<div class="sourceCode" id="cb10"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Test.QuickCheck</span> (conjoin)</span>
 <span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">-- Check that all expected properties hold</span></span>
 <span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="ot">checkTrace ::</span> [<span class="dt">RaftEvent</span>] <span class="ot">-&gt;</span> <span class="dt">Property</span></span>
@@ -287,9 +280,9 @@
 <span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>            , <span class="op">...</span></span>
 <span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>            , checkPropertyN trace</span>
 <span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>            ]</span></code></pre></div>
-<p>Cool, so <code>io-sim</code> has all of the machinery needed to ensure that our system evolves according to our expectations. Expressing our expectations is the next step.</p>
+<p>Cool, so <code>io-sim</code> has all of the machinery needed to trace our system’s evolution according to our expectations. Expressing our expectations is the next step.</p>
 <h3 class="title is-3" id="expressing-whats-right-and-wrong">Expressing what’s right and wrong</h3>
-<p>The Raft paper expresses some properties that always hold for a cluster. One example is that the history of a Raft cluster is broken down in <em>terms</em>, during which there can be at most one leader. The idea is that when a leader election is triggered, all cluster nodes’ terms are incremented by one, and the election start. Either the election results in a leader, or the election fails (e.g. everyone votes for themselves at the same time), which leads to another election trigger that increments the term yet again.</p>
+<p>The Raft paper expresses some properties that always hold for a cluster. One example is that the history of a Raft cluster is broken down in <em>terms</em>, during which there can be at most one leader. The idea is that when an election is triggered, a candidate node’s term is incremented by one, and the election starts. Either the election results in a leader, or the election fails (e.g. everyone votes for themselves at the same time), which leads to another election trigger that increments the term yet again.</p>
 <p>Expressing this property is easy enough, by keeping track of each term for which we’ve seen a leader. If we get a leader elected in a term we’ve seen, the property has failed:</p>
 <div class="sourceCode" id="cb11"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="kw">qualified</span> <span class="dt">Data.Set</span> <span class="kw">as</span> <span class="dt">Set</span></span>
 <span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
@@ -304,18 +297,18 @@
 <span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>        assert</span>
 <span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>            <span class="st">&quot;Expecting at most one leader per term&quot;</span></span>
 <span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>            (context<span class="op">.</span>term <span class="ot">`Set.notMember`</span> seenTermsWithLeaders)</span>
-<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>        go (Set.insert context<span class="op">.</span>term seenTermsWithLeaders rest)</span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>        go (Set.insert context<span class="op">.</span>term seenTermsWithLeaders) rest</span>
 <span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a>    go seenTermsWithLeaders (_ <span class="op">:</span> rest) <span class="ot">=</span> go seenTermsWithLeaders rest</span></code></pre></div>
 <p>That works, but it’s a bit hard to parse visually. It also means that implementing a new property requires quite a bit of thinking. There had to be a better way.</p>
-<p>The answer, as I learned seeing <a href="https://github.com/IntersectMBO/ouroboros-network/blob/1eabe1307ae8cc1df4139c030b5a59981f64e575/ouroboros-network/tests-lib/lib/Test/Ouroboros/Network/Data/Signal.hs">how <code>io-sim</code> is used in the wild</a>, is called <a href="https://en.wikipedia.org/wiki/Linear_temporal_logic"><em>linear temporal logic</em></a> (fair warning: I find the Wikipedia article rather opaque). The idea is simple in principle. A property of a temporal trace is a function <code>[RaftEvent] -&gt; Bool</code>; it either fails or it succeeds. Linear temporal logic describes building blocks for expressing such a property. Here’s a few examples of building blocks:</p>
+<p>The answer, as I learned seeing <a href="https://github.com/IntersectMBO/ouroboros-network/blob/1eabe1307ae8cc1df4139c030b5a59981f64e575/ouroboros-network/tests-lib/lib/Test/Ouroboros/Network/Data/Signal.hs">how <code>io-sim</code> is used in the wild</a>, is called <a href="https://en.wikipedia.org/wiki/Linear_temporal_logic"><em>linear temporal logic</em></a> (fair warning: I find the Wikipedia article rather opaque). The idea is simple in principle. A property of a temporal trace is a function <code>[RaftEvent] -&gt; Bool</code>; it either fails or it succeeds. Linear temporal logic describes building blocks for expressing such a property. Here are a few examples of building blocks:</p>
 <ul>
 <li><code>never :: (RaftEvent -&gt; Bool) -&gt; [RaftEvent] -&gt; Bool</code> ensures that a function never returns <code>True</code>;</li>
 <li><code>eventually :: (RaftEvent -&gt; Bool) -&gt; [RaftEvent] -&gt; Bool</code> checks that a function will return <code>True</code> <em>at least once before</em> the trace ends;</li>
 </ul>
 <p>The most versatile building block is <code>whenever</code>:</p>
 <div class="sourceCode" id="cb12"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="ot">whenever ::</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    (<span class="dt">RaftEvent</span> <span class="ot">-&gt;</span> <span class="dt">Maybe</span> a)     <span class="co">-- ^ Trigger</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    (a <span class="ot">-&gt;</span> [<span class="dt">RaftEvent</span>] <span class="ot">-&gt;</span> <span class="dt">Bool</span>) <span class="co">-- ^ property to check starting after the trigger</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    (<span class="dt">RaftEvent</span> <span class="ot">-&gt;</span> <span class="dt">Maybe</span> a) <span class="ot">-&gt;</span>     <span class="co">-- ^ Trigger</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    (a <span class="ot">-&gt;</span> [<span class="dt">RaftEvent</span>] <span class="ot">-&gt;</span> <span class="dt">Bool</span>) <span class="ot">-&gt;</span> <span class="co">-- ^ property to check starting after the trigger</span></span>
 <span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    [<span class="dt">RaftEvent</span>] <span class="ot">-&gt;</span> <span class="dt">Bool</span></span></code></pre></div>
 <p>Using these building blocks, we <em>could</em> rewrite our <code>atMostOneLeaderPerTermProperty</code> to:</p>
 <div class="sourceCode" id="cb13"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- reusable helper</span></span>
@@ -332,24 +325,22 @@
 <span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a><span class="ot">    duplicateElectionInTerm ::</span> <span class="dt">Term</span> <span class="ot">-&gt;</span> <span class="dt">RaftEvent</span> <span class="ot">-&gt;</span> <span class="dt">Bool</span></span>
 <span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    duplicateElectionInTerm term ev <span class="ot">=</span> electionInTerm ev <span class="op">==</span> <span class="dt">Just</span> term</span></code></pre></div>
 <p>This is much nicer to read! The property is easier to understand and debug.</p>
-<p>The issue with linear temporal logic is that there’s many flavours of this. Is the list of events finite or infinite? Is there a monadic interface or not? Packages on Hackage that implement some form of linear temporal logic (e.g. <a href="https://hackage.haskell.org/package/simple-ltl"><code class="has-text-link">simple-ltl</code></a>, <a href="https://hackage.haskell.org/package/dunai-test"><code class="has-text-link">dunai-test</code></a>, or <a href="https://hackage.haskell.org/package/yampa-test"><code class="has-text-link">yampa-test</code></a>) all do it in slightly different ways for slightly different purposes. For deterministic simulation testing of a concrete Raft implementation, we need linear temporal logic for <em>finite</em> traces, where predicates are slightly richer than <code>RaftEvent -&gt; Bool</code> (since we want to change predicates and report errors with precision). This unfortunately meant that I needed to implement it!</p>
+<p>There are many flavours of linear temporal logic. Is the list of events finite or infinite? Is there a monadic interface or not? Packages on Hackage that implement some form of linear temporal logic (e.g. <a href="https://hackage.haskell.org/package/simple-ltl"><code class="has-text-link">simple-ltl</code></a>, <a href="https://hackage.haskell.org/package/dunai-test"><code class="has-text-link">dunai-test</code></a>, or <a href="https://hackage.haskell.org/package/yampa-test"><code class="has-text-link">yampa-test</code></a>) all do it in slightly different ways for slightly different purposes. For deterministic simulation testing of a concrete Raft implementation, we need linear temporal logic for <em>finite</em> traces, where predicates are slightly richer than <code>RaftEvent -&gt; Bool</code> (since we want to change predicates and report errors with precision). This unfortunately meant that I needed to implement it!</p>
 <h3 class="title is-3" id="linear-temporal-logic-for-finite-traces">Linear temporal logic for finite traces</h3>
-<p>This could deserve its own blogpost, but I’ll be quick: the implementation is anchored on the following datatypes:</p>
+<p>The implementation of linear temporal logic for finite traces is anchored on the following datatypes:</p>
 <div class="sourceCode" id="cb14"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Reason</span> e <span class="ot">=</span> <span class="op">...</span> <span class="co">-- Context for exceptions</span></span>
 <span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="kw">type</span> <span class="dt">Reasons</span> e <span class="ot">=</span> <span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e)</span>
-<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Monitor</span> e a</span>
-<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Done</span> <span class="op">!</span>a</span>
-<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>  <span class="op">|</span> <span class="dt">Fail</span> <span class="op">!</span>(<span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e))</span>
-<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>  <span class="op">|</span> <span class="dt">Step</span></span>
-<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- | What to do on end-of-input</span></span>
-<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>      <span class="op">!</span>(<span class="dt">Either</span> (<span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e)) a)</span>
-<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- | How to continue</span></span>
-<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>      <span class="op">!</span>(e <span class="ot">-&gt;</span> <span class="dt">Monitor</span> e a)</span>
-<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>  <span class="kw">deriving</span> (<span class="dt">Functor</span>)</span></code></pre></div>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Monitor</span> e a</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Done</span> <span class="op">!</span>a</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>  <span class="op">|</span> <span class="dt">Fail</span> <span class="op">!</span>(<span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e))</span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>  <span class="op">|</span> <span class="dt">Step</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- | What to do on end-of-input</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>      <span class="op">!</span>(<span class="dt">Either</span> (<span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e)) a)</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- | How to continue</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>      <span class="op">!</span>(e <span class="ot">-&gt;</span> <span class="dt">Monitor</span> e a)</span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>  <span class="kw">deriving</span> (<span class="dt">Functor</span>)</span></code></pre></div>
 <p>and a runner:</p>
-<div class="sourceCode" id="cb15"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ot">runMonitor ::</span> <span class="dt">Monitor</span> e a <span class="ot">-&gt;</span> [e] <span class="ot">-&gt;</span> <span class="dt">Either</span> (<span class="dt">Reasons</span> e) a</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="ot">runMonitor ::</span> <span class="dt">Monitor</span> e a <span class="ot">-&gt;</span> [e] <span class="ot">-&gt;</span> <span class="dt">Either</span> (<span class="dt">NonEmpty</span> (<span class="dt">Reason</span> e)) a</span></code></pre></div>
 <p>Using this structure, we can write <code>eventually</code> like so:</p>
 <div class="sourceCode" id="cb16"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="ot">eventually ::</span> (e <span class="ot">-&gt;</span> <span class="dt">Maybe</span> a) <span class="ot">-&gt;</span> <span class="dt">Monitor</span> e a</span>
 <span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>eventually f <span class="ot">=</span> go</span>
@@ -357,79 +348,68 @@
 <span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>     go <span class="ot">=</span></span>
 <span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>       <span class="dt">Step</span></span>
 <span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>         (<span class="dt">Left</span> unexpectedEnd) <span class="co">-- The trace must not end until `f` is true at least once!</span></span>
-<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>         (<span class="op">\</span>e <span class="ot">-&gt;</span> <span class="kw">case</span> f e <span class="kw">of</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>         (<span class="op">\</span>event <span class="ot">-&gt;</span> <span class="kw">case</span> f event <span class="kw">of</span></span>
 <span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>           <span class="dt">Nothing</span> <span class="ot">-&gt;</span> go      <span class="co">-- predicate hasn't passed yet; we recur</span></span>
 <span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>           <span class="dt">Just</span> x  <span class="ot">-&gt;</span> <span class="dt">Done</span> x  <span class="co">-- monitor has completed!</span></span>
 <span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>         )</span></code></pre></div>
-<p>I’ll spare you the other combinators, but <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Control/Monitor.hs">you can view them here</a>.</p>
+<p><a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Control/Monitor.hs">You can view all of the combinators here</a>.</p>
 <p>It’s worth noting one cool twist to linear temporal logic here. Note that other implementations are basically <code>[e] -&gt; Bool</code>, whereas the one I have gone with has a type such that a value can be returned. Specifically, in other implementations, <code>eventually</code> would have type <code>eventually :: (e -&gt; Bool) -&gt; Monitor e Bool</code>. Why the type parameter?</p>
-<p>The answer has to do with the ability to evaluate two linear temporal logic formulae at the same time. With a type parameter, one can write an <code>Applicative</code> instance for <code>Monitor e a</code> that allows to run two <code>Monitor</code>s in paralle, by which I mean they can independently succeed or fail while traversing the list of events once:</p>
+<p>The answer has to do with the ability to evaluate two linear temporal logic formulae at the same time. With a type parameter, one can write an <code>Applicative</code> instance for <code>Monitor e a</code> to run two <code>Monitor</code>s in parallel, by which I mean they can independently succeed or fail while traversing the list of events only once:</p>
 <div class="sourceCode" id="cb17"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="kw">instance</span> <span class="dt">Applicative</span> (<span class="dt">Monitor</span> e) <span class="kw">where</span></span>
 <span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>  p <span class="op">&lt;*&gt;</span> q <span class="ot">=</span> go p q</span>
 <span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">where</span></span>
 <span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- Monitors still running: feed one event to both monitors at once</span></span>
 <span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>      go (<span class="dt">Step</span> ef kf) (<span class="dt">Step</span> ea ka) <span class="ot">=</span></span>
-<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>        <span class="dt">Step</span> (ef <span class="op">&lt;*&gt;</span> ea) (<span class="op">\</span>e <span class="ot">-&gt;</span> go (kf e) (ka e))</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>        <span class="dt">Step</span> (<span class="op">...</span>) (<span class="op">\</span>e <span class="ot">-&gt;</span> go (kf e) (ka e))</span>
 <span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>      <span class="co">-- rest left as exercise</span></span></code></pre></div>
-<p>This is very cool because it allows to write the combinator <code>both</code>:</p>
-<div class="sourceCode" id="cb18"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- | Succeeds if both branches succeed</span></span>
-<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="ot">both ::</span></span>
-<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">Monitor</span> e a <span class="ot">-&gt;</span></span>
-<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">Monitor</span> e b <span class="ot">-&gt;</span></span>
-<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">Monitor</span> e (a, b)</span>
-<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>both <span class="ot">=</span> liftA2 (,)</span></code></pre></div>
-<p>Depending on your level of experience with Haskell, this may look underwhelming, but it’s certainly <em>useful</em> when the input <code>[RaftEvent]</code> is tens of millions of events long. Then, the implementation of <code>checkTrace</code> above, that uses <code>QuickCheck.conjoin</code>, becomes much more efficient using a new <code>allOf</code> combinator, which is basically <code>both</code> over a list:</p>
-<div class="sourceCode" id="cb19"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="ot">allOf ::</span> [<span class="dt">Monitor</span> e a] <span class="ot">-&gt;</span> <span class="dt">Monitor</span> e [a]</span>
-<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>allOf <span class="ot">=</span> <span class="fu">sequenceA</span></span></code></pre></div>
+<p>The <code>Applicative</code> instance is what ultimately unlocks the ability to ingest tens of millions of events, even if, in practice, the type parameter is almost always <code>()</code> in the end. This has been key in being able to set-up a <a href="https://github.com/LaurentRDC/distributed-consensus/commit/ca3517aaa5720adfc1e6a48d6fbaaccddb2f82c0">nightly testing run for <code>raft-consensus</code></a> which simulates ~12 hours of cluster execution in an hour of wall-time.
+Then, the implementation of <code>checkTrace</code> above, that uses <code>QuickCheck.conjoin</code>, becomes much more efficient using a new <code>allOf</code> combinator using the <code>Applicative</code> instance:</p>
+<div class="sourceCode" id="cb18"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="ot">allOf ::</span> [<span class="dt">Monitor</span> e a] <span class="ot">-&gt;</span> <span class="dt">Monitor</span> e [a]</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>allOf <span class="ot">=</span> <span class="fu">sequenceA</span></span></code></pre></div>
 <p><a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Test/Distributed/Consensus/Raft/Properties.hs#L98">Then, we can collect all of our properties, and check them by traversing the history of events once</a>.</p>
-<h3 class="title is-3" id="strict-serializability-of-client-interactions">Strict serializability of client interactions</h3>
-<p>The previous sections were about ensuring that the individual servers inside of a Raft cluster behave appropriately, and respect the properties as described in the <a href="https://raft.github.io/raft.pdf">Raft paper</a>. But there’s another side to the story: what <em>should clients see</em>? That’s also specified in the Raft paper: clients should see the results of their requests, as a whole, as if they had happened instantly, exactly once, and between the arrival of the appropriate request and appropriat resppponse. This property is called <a href="https://jepsen.io/consistency/models/strong-serializable"><strong>strict serializability</strong></a>, the strongest form of consistency there is.</p>
-<p>In practice, ensuring that our system is strict-serializable <em>in practice</em> requires checking that the history of all clients’ requests and responses appear to have been executed as part of one history, a check called <strong>linearizability</strong>. Well, what do you know, there’s no off-the-shelf linearizability-checker in the Haskell ecosystem that I could find. So let’s see how one can be made!</p>
+<h3 class="title is-3" id="linearizability-of-client-interactions">Linearizability of client interactions</h3>
+<p>The previous sections were about ensuring that the individual servers inside of a Raft cluster behave appropriately, and respect the properties as described in the <a href="https://raft.github.io/raft.pdf">Raft paper</a>. But there’s another side to the story: what <em>should clients see</em>? That’s also specified in the Raft paper: clients should see the results of their requests, as a whole, as if they had happened instantly, exactly once, and between the arrival of the appropriate request and appropriate response. This property is called <a href="https://jepsen.io/consistency/models/linearizable"><strong>linearizability</strong></a>, the strongest form of single-object consistency there is.</p>
+<p>In practice, ensuring that our system is linearizable requires checking that the history of all clients’ requests and responses appear to have been executed as part of one history. Well, what do you know, there’s no off-the-shelf linearizability-checker in the Haskell ecosystem that I could find. So let’s see how one can be made!</p>
 <p>The first thing we need is a model of what our cluster is doing. Thankfully, Raft is for state machines, and <code>raft-consensus</code>’s state machine is pure as enforced by the type system, so it’s rather easy to encode:</p>
-<div class="sourceCode" id="cb20"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- Measured from one of the 'RaftEvent'</span></span>
-<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Event</span> timestamp operation</span>
-<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Event</span></span>
-<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>  {<span class="ot"> requested    ::</span> timestamp,</span>
-<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="ot">    acknowledged ::</span> timestamp,</span>
-<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a><span class="ot">    operation    ::</span> operation</span>
-<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>  } <span class="kw">deriving</span> (<span class="dt">Eq</span>, <span class="dt">Ord</span>)</span>
-<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Model</span> state operation</span>
-<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Model</span></span>
-<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>  {<span class="ot"> initialState ::</span> state,</span>
-<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a><span class="ot">    apply        ::</span> operation <span class="ot">-&gt;</span> state <span class="ot">-&gt;</span> <span class="dt">Maybe</span> state</span>
-<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>  }</span></code></pre></div>
+<div class="sourceCode" id="cb19"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="co">-- Measured from one of the 'RaftEvent'</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Event</span> timestamp operation</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Event</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>  {<span class="ot"> requested    ::</span> timestamp,</span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="ot">    acknowledged ::</span> timestamp,</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a><span class="ot">    operation    ::</span> operation</span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>  } <span class="kw">deriving</span> (<span class="dt">Eq</span>, <span class="dt">Ord</span>)</span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb19-9"><a href="#cb19-9" aria-hidden="true" tabindex="-1"></a><span class="kw">data</span> <span class="dt">Model</span> state operation</span>
+<span id="cb19-10"><a href="#cb19-10" aria-hidden="true" tabindex="-1"></a>  <span class="ot">=</span> <span class="dt">Model</span></span>
+<span id="cb19-11"><a href="#cb19-11" aria-hidden="true" tabindex="-1"></a>  {<span class="ot"> initialState ::</span> state,</span>
+<span id="cb19-12"><a href="#cb19-12" aria-hidden="true" tabindex="-1"></a><span class="ot">    apply        ::</span> operation <span class="ot">-&gt;</span> state <span class="ot">-&gt;</span> <span class="dt">Maybe</span> state</span>
+<span id="cb19-13"><a href="#cb19-13" aria-hidden="true" tabindex="-1"></a>  }</span></code></pre></div>
 <p>Here, <code>timestamp</code> represents some form of timestamping, but the details of the type don’t really matter as long as things can be put in order. <code>operation</code> represents the operations that can be performed on the state (e.g. <code>Get</code> and <code>Put</code> for a key-value store), and <code>state</code> represents the internal state of the state machine (e.g. for a key-value store, <code>Map key value</code>). The state’s <code>apply</code> function should return <code>Nothing</code> in case of a violation (e.g. <code>Get</code> on a key that is expected to exist, but whose response is empty).</p>
 <p>The purpose of linearizability is to determine whether a per-client list of <code>Event</code>s respect a given <code>Model</code>’s expectations in a linear history. In other words, we want a function <code>linearizable</code> such that:</p>
-<div class="sourceCode" id="cb21"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a><span class="ot">linearizable ::</span></span>
-<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">Model</span> state operation <span class="ot">-&gt;</span></span>
-<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- | Per-client history, where a client is uniquely represented by a 'node'</span></span>
-<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>    [(node, <span class="dt">Event</span> timestamp operation)] <span class="ot">-&gt;</span></span>
-<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">Bool</span></span></code></pre></div>
-<p>The main issue here is that since <code>Event</code>’s happen over an interval of time (from <code>requested</code> to <code>acknowledged</code>), there could be a lot of candidate linearizations to consider. Brute-force is out-of-the-question, but even if this linearizability-check is implemented efficiently, we’ll never be able to handle more than a few thousand events.</p>
-<p>After a few attempts, I ended up going with depth-first search on the possibilities. This blog post is already getting pretty long, so you can check out the <a href="https://github.com/LaurentRDC/distributed-consensus/blob/master/linearizable/src/Control/Concurrent/Linearizable.hs#L134-L160">implementation here</a>. See, sometimes practicing leetcode does pay off!</p>
+<div class="sourceCode" id="cb20"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="ot">linearizable ::</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">Model</span> state operation <span class="ot">-&gt;</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">-- | Per-client history, where a client is uniquely represented by a 'node'</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    [(node, <span class="dt">Event</span> timestamp operation)] <span class="ot">-&gt;</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    <span class="dt">Bool</span></span></code></pre></div>
+<p>The main issue here is that since <code>Event</code>s happen over an interval of time (from <code>requested</code> to <code>acknowledged</code>), there could be a lot of candidate linearizations to consider. Brute-force is out-of-the-question, but even if this linearizability-check is implemented efficiently, it’s ultimately an NP-complete problem. After a few attempts, I ended up going with depth-first search on the possibilities, following an <a href="https://www.josehu.com/technical/2024/07/28/on-line-linearizability-checker.html">explaination by Guanzhou Hu</a>. You can check out the <a href="https://github.com/LaurentRDC/distributed-consensus/blob/master/linearizable/src/Control/Concurrent/Linearizable.hs#L134-L160">implementation here</a>. See, sometimes practicing leetcode does pay off!</p>
 <p>Then, in addition to the cluster properties expressed using linear temporal logic, <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/raft-consensus/tests/Test/Distributed/Consensus/Raft/Client.hs#L23-L35">we can also check for the linearizability of client request/responses</a>.</p>
 <p>This linearizability-checker has been packaged separately for the community as <a href="https://hackage.haskell.org/package/linearizable"><code class="has-text-link">linearizable</code></a>. Check it out!</p>
-<h3 class="title is-3" id="heres-your-surprise-testing-with-jepsen">Here’s your surprise: testing with Jepsen</h3>
-<p>This blog post has shown you everything I’ve done in Haskell to test <code>raft-consensus</code> for correctness, including simulated faults. But, there’s also a whole class of bugs that live in the interface between the pure Raft logic, and the details of actually doing IO.</p>
+<h3 class="title is-3" id="testing-with-jepsen">Testing with Jepsen</h3>
+<p>One of my favourite quotes is:</p>
+<blockquote>
+<p>In theory, theory and practice are the same. In practice, they are not.</p>
+</blockquote>
+<p>This blog post has shown you lots of <em>simulations</em> to test <code>raft-consensus</code> for correctness. But, there’s also a whole class of bugs that live in the interface between the pure Raft logic, and the details of actually doing IO. We need to test that too.</p>
 <p>The architecture of the project has a core (<code>raft-consensus</code>), with concrete adapters for persistence (e.g. <code>raft-consensus-wal</code> for persisting information to a write-ahead log) and networking (e.g. <code>raft-consensus-grapesy</code> for gRPC networking via the Haskell package <code>grapesy</code>). There can be bugs in the way these adapters are implemented, or in a “rubber-meets-the-road” situation where a fault isn’t simulated, which is the case for disk-write failures.</p>
 <p>Enter <a href="https://github.com/jepsen-io/jepsen">Jepsen</a>, a framework for distributed systems testing via fault injection in real executables. This is more thorough than the deterministic simulation test suite I described above – for example, it can inject clock skew between cluster nodes – at the cost of determinism. Therefore, I consider Jepsen testing to be complementary to the other forms of testing described here.</p>
-<p><a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing">The test that’s implemented in the project</a> sets up a simple key-value store using <code>raft-consensus</code> and various other parts such as a <a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/wal">write-ahead log implemented as part of this project as well</a>, and networking between cluster nodes via <a href="https://hackage.haskell.org/package/distributed-process">Cloud Haskell’s <code>distributed-process</code> package</a>. The key-value store implements three operations; read, write, and compare-and-swap. Five instances of the key-value store are spun up using Docker Compose, as well as a <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing/Dockerfile.control">Jepsen control node</a>. The Jepsen control node then connects to the cluster via TCP to make requests, and to individual nodes via SSH to inject faults such as crashes (literally <code>kill -9 &lt;pid&gt;</code>).</p>
+<p><a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing">The test that’s implemented in the project</a> sets up a simple key-value store using <code>raft-consensus</code> and various other parts such as a <a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/wal">write-ahead log implemented as part of this project as well</a>, and networking between cluster nodes via <a href="https://hackage.haskell.org/package/distributed-process">Cloud Haskell’s <code>distributed-process</code> package</a>. This key-value store implementation isn’t simulated; it is running in <code>IO</code>.
+The key-value store implements three operations; read, write, and compare-and-swap. Five instances of the key-value store are spun up using Docker Compose, as well as a <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing/Dockerfile.control">Jepsen control node</a>. The Jepsen control node then connects to the cluster via TCP to make requests, and to individual nodes via SSH to inject faults such as crashes (literally <code>kill -9 &lt;pid&gt;</code>).</p>
 <p>One of the cool things about the Jepsen test here is that it uses <a href="https://github.com/dsrhaslab/lazyfs">LazyFS</a>, a filesystem which can be used to simulate data loss, which is typically hard to simulate using Docker as far as I understand. Then, <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing/jepsen/src/raft_register/core.clj#L49">Jepsen can have our key-value store nodes mount LazyFS</a>. The combination of Jepsen and LazyFS has revealed some extra bugs, which is great!</p>
-<p>Jepsen then <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing/jepsen/src/raft_register/core.clj#L273">checks that the client interactions are representative of strict serializability</a>, even in the presence of faults. This counts as a double-check on my homegrown linearizability checker, which is extra nice.</p>
-<h3 class="title is-3" id="concrete-findings">Concrete findings</h3>
-<p>Using all of the testing techniques above, here are some fun bugs I’ve uncovered, from easy-to-find to hard-to-find:</p>
-<ul>
-<li><code>io-sim</code> demonstrated <a href="https://github.com/LaurentRDC/distributed-consensus/commit/340508d964b44b2cb4be8c2906c276ecaae14131">a race condition that testing in IO didn’t show</a>;</li>
-<li>Using linear temporal logic and deterministic simulation testing, <a href="https://github.com/LaurentRDC/distributed-consensus/commit/7a16f620963a151b213a056d08c05a12286f5012">it was revealed that I forgot to durably persist cluster votes to disk</a>, leading to double-votes;</li>
-<li>Crashed nodes were rarely, but deterministically, extremely slow to recover due to a <a href="https://github.com/LaurentRDC/distributed-consensus/commit/3e428252d233f291797fcccc723c9bb5916fc111">log-catchup backoff strategy that started from the beginning on every retry</a>;</li>
-<li>Injecting network partitions showed that, <a href="https://github.com/LaurentRDC/distributed-consensus/commit/50cc064e8e7c2da286bb403f8d93e0772acef294">leaders never stepped down</a>, leading to potentially two leaders in the same term after a network partition that healed;</li>
-<li>Jepsen testing showed that <a href="https://github.com/LaurentRDC/distributed-consensus/commit/5640a083b967e5ca69d6e7bf9c54f1f152e0468f">log entries received <em>while</em> snapshotting could be lost in the case of a crash</a>;</li>
-</ul>
+<p>Jepsen then <a href="https://github.com/LaurentRDC/distributed-consensus/blob/f2c8c59ad4289c603c65adc84499a0423bcecff3/jepsen-testing/jepsen/src/raft_register/core.clj#L273">checks that the client interactions are representative of linearizability</a>, even in the presence of faults. This counts as a double-check on my homegrown linearizability checker, which is extra nice.</p>
 <hr />
 <h3 class="title is-3" id="conclusion">Conclusion</h3>
-<p>This is all of the techniques that are used to ensure my implementation of Raft, <code>raft-consensus</code>, and its auxiliary libraries are experimentally correct. My initial goal of strengthening the Haskell ecosystem for distributed systems has been achieved; not only does the community have a <a href="https://hackage.haskell.org/package/raft-consensus">generic Raft implementation</a>, but from this effort was also born a high-performance implementation of <a href="https://hackage.haskell.org/package/wal">concurrent write-ahead logs</a>, and of course a <a href="https://hackage.haskell.org/package/linearizable">linearizability-checker</a>.</p>
-<p>Having the testing capabilities described herein has allowed me to focus my efforts recently on <em>performance</em>. After setting up a re-implementation of <a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/throughput-benchmark">Etcd’s core functionality using <code>raft-consensus</code></a>, low-hanging fruits were tackled such that <code>raft-consensus</code>’s core loop is up to 25% faster than Etcd for the same exact workload, depending on the machine.</p>
+<p>This is all of the techniques that are used to ensure my implementation of Raft, <code>raft-consensus</code>, and its auxiliary libraries, . My initial goal of strengthening the Haskell ecosystem for distributed systems has been achieved; not only does the community have a <a href="https://hackage.haskell.org/package/raft-consensus">generic Raft implementation</a>, but from this effort was also born a high-performance implementation of <a href="https://hackage.haskell.org/package/wal">concurrent write-ahead logs</a>, and of course a <a href="https://hackage.haskell.org/package/linearizable">linearizability-checker</a>.</p>
+<p>Having the testing capabilities described herein has allowed me to focus my efforts recently on <em>performance</em>. After setting up a re-implementation of <a href="https://github.com/LaurentRDC/distributed-consensus/tree/f2c8c59ad4289c603c65adc84499a0423bcecff3/throughput-benchmark">Etcd’s core functionality using <code>raft-consensus</code></a>, low-hanging fruits were tackled such that <code>raft-consensus</code> running in IO – not in simulations – has throughput similar to <a href="https://etcd.io/">Etcd</a>, a robust key-value store that also uses the Raft algorithm, for the same exact workload.</p>
 <p>Excited by what you’ve just read? Let’s collaborate! Check out the <a href="https://github.com/LaurentRDC/distributed-consensus"><code>distributed-consensus</code> project</a>, and let’s make Haskell an excellent choice for the implementation of distributed systems.</p>
 <!-- The following HTML cannot be indented, otherwise the Markdown parser considers it a code block -->
 <div class="columns is-centered">
@@ -441,6 +421,18 @@
 <p></a></p>
 </div>
 </div>
+<section id="footnotes" class="footnotes footnotes-end-of-document" role="doc-endnotes">
+<hr />
+<ol>
+<li id="fn1"><p>For your information, the correct program would have had:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>decrement counter <span class="ot">=</span> atomically <span class="op">$</span> <span class="kw">do</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    v <span class="ot">&lt;-</span> readTVar counter</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    check (v <span class="op">&gt;</span> <span class="dv">0</span>) <span class="co">-- new: retry until v &gt; 0</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    writeTVar counter (v <span class="op">-</span> <span class="dv">1</span>)</span></code></pre></div>
+<a href="#fnref1" class="footnote-back" role="doc-backlink">↩︎</a></li>
+</ol>
+</section>
                 </div>
             </div>
         </div>
