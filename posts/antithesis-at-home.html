@@ -162,7 +162,7 @@
 <li><a href="https://github.com/LaurentRDC/distributed-consensus/commit/f437af0e434fb1e02ecc024c09cd2ae88e44811c">Comparing which peer had the most recent data was subtly broken</a>, leading to committed log entries being lost;</li>
 <li>Testing with Jepsen and LazyFS showed that <a href="https://github.com/LaurentRDC/distributed-consensus/commit/5640a083b967e5ca69d6e7bf9c54f1f152e0468f">log entries received <em>while</em> snapshotting could be lost in the case of a crash</a>;</li>
 </ul>
-<p><a href="https://knowyourmeme.com/photos/1479663-we-have-food-at-home">The title of this post is inspired by this wonderful picture</a>, so expect a little bit of jank.</p>
+<p><a href="https://knowyourmeme.com/photos/1479663-we-have-food-at-home">The title of this post is inspired by this wonderful picture</a>, so expect a little bit of jank. We’ll see how deterministic simulation testing can be used for Haskell programs specifically, how to write down distributed systems properties using linear temporal logic, an implementation of linearizability-checking, and how <a href="https://jepsen.io">Jepsen</a> is used to test how all of the pieces fit together. Enjoy!</p>
 <hr />
 <p>The Raft consensus algorithm describes how multiple servers in a cluster can coordinate to act as one big, strongly-consistent state machine to clients. At its very core, a Raft server takes a <em>pure</em> function like this:</p>
 <div class="sourceCode" id="cb1"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ot">myStateMachine ::</span> input <span class="ot">-&gt;</span> state <span class="ot">-&gt;</span> (state, output)</span></code></pre></div>
@@ -187,7 +187,7 @@
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="ot">handler ::</span> <span class="dt">MonadSTM</span> m <span class="ot">=&gt;</span> <span class="dt">TVar</span> m <span class="dt">Int</span> <span class="ot">-&gt;</span> m ()</span>
 <span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>handler counter <span class="ot">=</span> atomically (modifyTVar' counter (<span class="op">+</span><span class="dv">1</span>))</span></code></pre></div>
-<p>where <code>m</code> <em>could</em> be <code>IO</code>. In that case, both versions of <code>handler</code> compile to the same thing. But you can also use <code>m ~ IOSim</code> in combination with <code>runSimOrThrow</code> to have a simulation with no real IO:</p>
+<p>where <code>m</code> <em>could</em> be <code>IO</code>. In that case, both versions of <code>handler</code> compile to the same thing. But you can also use <code>m ~ IOSim</code> in combination with <code>runSimOrThrow</code> to have a simulation with no real IO. Here’s a slightly more complex example:</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode haskell"><code class="sourceCode haskell"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Monad.IOSim</span> <span class="co">-- from `io-sim`</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadAsync</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="kw">import</span> <span class="dt">Control.Concurrent.Class.MonadSTM</span></span>
