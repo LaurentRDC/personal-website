@@ -5,6 +5,8 @@ summary: The Haskell ecosystem now has a fully-featured, generic Raft implementa
 tags: software engineering, distributed systems
 ---
 
+*Featured in [Haskell Weekly issue 556](https://haskellweekly.news/issue/556.html)*
+
 I love distributed systems. There's something so fun about solving problems while also being constrained to their limitations. I can't get enough of it!
 
 At the beginning of 2026, I decided to give the Haskell ecosystem its own production-ready implementation of the [Raft consensus algorithm](https://raft.github.io/). The goal was to leverage as much of Haskell's power as possible to ensure a _flexible_, _correct_, and _performant_ implementation. I had no doubt that flexibility and performance would be excellent, but ensuring the _correctness_ of distributed systems is pure nightmare fuel.
