@@ -9,14 +9,15 @@
         <name>Laurent P. René de Cotret</name>
         
     </author>
-    <updated>2026-12-22</updated>
+    <updated>2026-12-28</updated>
     <entry>
     <title>We have Antithesis at home: testing a Raft implementation in Haskell</title>
     <link href="https://laurentrdc.xyz//posts/antithesis-at-home.html" />
     <id>https://laurentrdc.xyz//posts/antithesis-at-home.html</id>
     <published>2026-12-22T00:00:00Z</published>
-    <updated>2026-12-22</updated>
-    <summary type="html"><![CDATA[<p>I love distributed systems. There’s something so fun about solving problems while also being constrained to their limitations. I can’t get enough of it!</p>
+    <updated>2026-12-28</updated>
+    <summary type="html"><![CDATA[<p><em>Featured in <a href="https://haskellweekly.news/issue/556.html">Haskell Weekly issue 556</a></em></p>
+<p>I love distributed systems. There’s something so fun about solving problems while also being constrained to their limitations. I can’t get enough of it!</p>
 <p>At the beginning of 2026, I decided to give the Haskell ecosystem its own production-ready implementation of the <a href="https://raft.github.io/">Raft consensus algorithm</a>. The goal was to leverage as much of Haskell’s power as possible to ensure a <em>flexible</em>, <em>correct</em>, and <em>performant</em> implementation. I had no doubt that flexibility and performance would be excellent, but ensuring the <em>correctness</em> of distributed systems is pure nightmare fuel.</p>
 <p>In recent years, there have been some strides in that regard. <a href="https://antithesis.com">Antithesis</a> is a company that offers something magical: deterministic simulation testing of arbitrary, black-box executables. You provide your containers, <em>unmodified</em>, and Antithesis’ software will explore its state space and inform you of <em>interesting states</em> it can find – usually bugs. In a way, Antithesis’ stack is the ultimate property-based testing setup. This technology’s roots come from simulation testing for the distributed database <a href="https://www.foundationdb.org">FoundationDB</a>; testing distributed systems may be <em>hard</em>, but it can be done.</p>
 <p>Well, I don’t have access to Antithesis’ tech. But ensuring the correctness of our software is more important than ever. How far can I get in replicating its promises? Farther than you would expect!</p>
